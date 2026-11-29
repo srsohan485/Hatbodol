@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hatbodol/Services/ApiService.dart';
@@ -5,6 +6,7 @@ import 'package:hatbodol/Services/StorageService.dart';
 import 'package:hatbodol/Services/safety_tips.dart';
 import 'package:hatbodol/modules/home/controllers/home_controller.dart';
 import 'package:hatbodol/modules/profile/views/saved_products.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/utils/app_error.dart';
 import '../../../core/utils/app_snackbar.dart';
@@ -37,6 +39,7 @@ class ProductDetailsController extends GetxController {
   final selectedReason = 0.obs;
   final isReporting = false.obs;
   final isBlocking = false.obs;
+  final isCalling = false.obs;
 
   int? _id;
 
@@ -173,6 +176,96 @@ class ProductDetailsController extends GetxController {
     } finally {
       isReporting.value = false;
     }
+  }
+
+  // ─── কল ───
+  /// "বুঝেছি, এগিয়ে যান" চাপার পর: সার্ভার থেকে বিক্রেতার নম্বর এনে ডায়ালার খোলে
+  Future<void> callSeller() async {
+    final id = _id;
+    if (id == null || id == 0 || isCalling.value) return;
+
+    isCalling.value = true;
+    try {
+      final res =
+      await _api.get('/products/$id/contact/', headers: _authHeader);
+      final phone = _phoneFrom(res);
+      if (phone == null) {
+        showError('বিক্রেতার ফোন নম্বর পাওয়া যায়নি');
+        return;
+      }
+      final ok = await launchUrl(Uri(scheme: 'tel', path: phone));
+      if (!ok) showError('কল করা যায়নি');
+    } catch (e) {
+      final code = _statusOf(e);
+      if (code == 401) {
+        _sessionExpired();
+      } else if (code == 404) {
+        _noPhoneDialog(
+          _serverError(e) ?? 'বিক্রেতা ফোন নম্বর দেননি। মেসেজ করুন।',
+        );
+      } else {
+        showError(
+          apiErrorMessage(e, fallback: 'কল করা যায়নি, আবার চেষ্টা করুন'),
+        );
+      }
+    } finally {
+      isCalling.value = false;
+    }
+  }
+
+  /// রেসপন্সের শেষ রূপ আমি দেখিনি, তাই কয়েকটা সম্ভাব্য নাম দেখি
+  String? _phoneFrom(dynamic res) {
+    String? raw;
+    if (res is String) {
+      raw = res;
+    } else if (res is Map) {
+      for (final k in ['phone', 'phone_number', 'number', 'mobile', 'contact']) {
+        final v = res[k];
+        if (v != null && '$v'.trim().isNotEmpty) {
+          raw = '$v';
+          break;
+        }
+      }
+    }
+    if (raw == null) return null;
+    final cleaned = raw.replaceAll(RegExp(r'[^0-9+]'), '');
+    return cleaned.isEmpty ? null : cleaned;
+  }
+
+  /// সার্ভারের error বডি থেকে বার্তা (error, message বা detail)
+  String? _serverError(Object e) {
+    try {
+      final body = (e as dynamic).body;
+      if (body is! String) return null;
+      final d = jsonDecode(body);
+      if (d is Map) {
+        for (final k in ['error', 'message', 'detail']) {
+          final v = d[k];
+          if (v != null && '$v'.trim().isNotEmpty) return '$v';
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  void _noPhoneDialog(String msg) {
+    Get.dialog(
+      AlertDialog(
+        backgroundColor: Colors.white,
+        title: const Text('ফোন নম্বর নেই'),
+        content: Text(msg),
+        actions: [
+          TextButton(onPressed: Get.back, child: const Text('ঠিক আছে')),
+          TextButton(
+            onPressed: () {
+              Get.back();
+              Get.toNamed('/chat');
+            },
+            child: const Text('মেসেজ করুন'),
+          ),
+        ],
+      ),
+    );
   }
 
   // ─── ব্লক / আনব্লক ───

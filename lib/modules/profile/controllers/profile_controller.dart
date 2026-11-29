@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hatbodol/Services/ApiService.dart';
 import 'package:hatbodol/Services/StorageService.dart';
+import 'package:hatbodol/Services/auth_session.dart';
 import 'package:hatbodol/Services/location_session.dart';
 import 'package:hatbodol/core/theme/app_colors.dart';
 import 'package:hatbodol/core/utils/app_error.dart';
@@ -115,20 +116,38 @@ class ProfileController extends GetxController {
   }
 
   void confirmDeleteAccount() {
+    final pwCtrl = TextEditingController();
     Get.dialog(
       AlertDialog(
         backgroundColor: Colors.white,
         title: const Text('অ্যাকাউন্ট মুছবেন?'),
-        content: const Text(
-          'আপনার প্রোফাইল মুছে যাবে এবং আপনি সাইন-আউট হয়ে যাবেন। '
-              'এটি ফেরানো যাবে না।',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'আপনার অ্যাকাউন্ট ও প্রোফাইল স্থায়ীভাবে মুছে যাবে এবং '
+                  'এটি ফেরানো যাবে না। নিশ্চিত করতে আপনার পাসওয়ার্ড দিন।',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: pwCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(hintText: 'পাসওয়ার্ড'),
+            ),
+          ],
         ),
         actions: [
           TextButton(onPressed: Get.back, child: const Text('না')),
           TextButton(
             onPressed: () {
+              final pw = pwCtrl.text;
+              if (pw.isEmpty) {
+                showError('পাসওয়ার্ড দিন');
+                return;
+              }
               Get.back();
-              _deleteAccount();
+              _deleteAccount(pw);
             },
             child: Text('মুছুন', style: TextStyle(color: AppColors.danger)),
           ),
@@ -137,18 +156,28 @@ class ProfileController extends GetxController {
     );
   }
 
-  Future<void> _deleteAccount() async {
+  Future<void> _deleteAccount(String password) async {
     if (_deleting) return;
     _deleting = true;
     try {
-      await _api.delete('/profile/me/', headers: _auth); // 204, কোনো বডি নেই
-      await StorageService.clearToken();
-      await LocationSession.clear();
-      resetProfileSession();
+      await _api.post(
+        '/profile/settings/delete-account/',
+        headers: _auth,
+        body: {'password': password},
+      );
+      await AuthSession.clearLocal();
       Get.offAllNamed('/sign-in');
-      showSuccess('প্রোফাইল মুছে ফেলা হয়েছে');
+      showSuccess('অ্যাকাউন্ট মুছে ফেলা হয়েছে');
     } catch (e) {
-      showError(apiErrorMessage(e, fallback: 'মোছা যায়নি, আবার চেষ্টা করুন'));
+      if (httpStatusOf(e) == 401) {
+        _sessionExpired();
+      } else {
+        // পাসওয়ার্ড ভুল হলে সার্ভারের "Password ভুল।" বার্তাই আসবে
+        showError(apiErrorMessage(
+          e,
+          fallback: 'অ্যাকাউন্ট মোছা যায়নি, আবার চেষ্টা করুন',
+        ));
+      }
     } finally {
       _deleting = false;
     }

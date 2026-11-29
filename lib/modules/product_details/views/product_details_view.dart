@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
+import 'package:hatbodol/Services/ApiService.dart';
 import 'package:hatbodol/modules/product_details/widgets/safety_tip_dialog.dart';
 
 import '../../../core/theme/app_colors.dart';
@@ -246,9 +247,7 @@ class ProductDetailsView extends GetView<ProductDetailsController> {
                       // কল করুন বাটন
                       onPressed: () => Get.dialog(
                         SafetyTipDialog(
-                          onConfirm: () {
-                            // TODO: contact API + url_launcher দিয়ে কল করবে
-                          },
+                          onConfirm: controller.callSeller,
                         ),
                       ),
                       icon: Icon(Icons.phone, size: 18.sp),
@@ -462,16 +461,7 @@ class _SellerCard extends StatelessWidget {
           padding: EdgeInsets.all(12.w),
           child: Row(
             children: [
-              CircleAvatar(
-                radius: 22.r,
-                backgroundColor: AppColors.primaryLight,
-                backgroundImage: seller.photo.isNotEmpty
-                    ? NetworkImage(seller.photo)
-                    : null,
-                child: seller.photo.isEmpty
-                    ? Icon(Icons.person, size: 22.sp, color: AppColors.primary)
-                    : null,
-              ),
+              _SellerAvatar(photo: seller.photo),
               SizedBox(width: 12.w),
               Expanded(
                 child: Column(
@@ -515,6 +505,50 @@ class _SellerCard extends StatelessWidget {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _SellerAvatar extends StatelessWidget {
+  final String photo;
+  const _SellerAvatar({required this.photo});
+
+  Widget _fallback() =>
+      Center(child: Icon(Icons.person, size: 22.sp, color: AppColors.primary));
+
+  /// "/media/..." ধরনের আংশিক ঠিকানা হলে সার্ভারের ঠিকানা জুড়ে পুরো করে
+  String _absolute(String url) {
+    if (url.isEmpty || url.startsWith('http')) return url;
+    final base = Uri.parse(Get.find<ApiServices>().baseUrl);
+    return Uri(
+      scheme: base.scheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
+      path: url.startsWith('/') ? url : '/$url',
+    ).toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final url = _absolute(photo);
+    return Container(
+      width: 44.r,
+      height: 44.r,
+      decoration: const BoxDecoration(
+        color: AppColors.primaryLight,
+        shape: BoxShape.circle,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: url.isEmpty
+          ? _fallback()
+          : Image.network(
+        url,
+        fit: BoxFit.cover,
+        cacheWidth: 150,
+        errorBuilder: (_, __, ___) => _fallback(),
+        loadingBuilder: (context, child, progress) =>
+        progress == null ? child : _fallback(),
       ),
     );
   }

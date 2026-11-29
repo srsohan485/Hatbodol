@@ -87,7 +87,8 @@ class CreateProfileView extends GetView<CreateProfileController> {
               SizedBox(height: 6.h),
               TextField(
                 controller: controller.nameCtrl,
-                textInputAction: TextInputAction.done,
+                textInputAction:
+                isEdit ? TextInputAction.done : TextInputAction.next,
                 style: _inputStyle,
                 decoration: _decoration('আপনার নাম লিখুন'),
               ),
@@ -97,16 +98,18 @@ class CreateProfileView extends GetView<CreateProfileController> {
               _areaBox(),
               if (!isEdit) ...[
                 SizedBox(height: 16.h),
-                Text(
-                  'ফোন নম্বর যাচাই',
-                  style: TextStyle(fontSize: 11.sp, color: AppColors.textGrey),
-                ),
+                _label('মোবাইল নম্বর (আবশ্যক)'),
                 SizedBox(height: 6.h),
                 _phoneField(),
                 SizedBox(height: 6.h),
                 Text(
-                  'এই নম্বরে একটি OTP পাঠানো হবে',
-                  style: TextStyle(fontSize: 11.sp, color: AppColors.textGrey),
+                  'ক্রেতা ও বিক্রেতা সরাসরি কল করে যোগাযোগ করতে পারবেন, '
+                      'তাই সঠিক নম্বর দিন। এই নম্বরে একটি OTP পাঠানো হবে।',
+                  style: TextStyle(
+                    fontSize: 11.sp,
+                    height: 1.4,
+                    color: AppColors.textGrey,
+                  ),
                 ),
               ],
               SizedBox(height: 22.h),
@@ -137,7 +140,7 @@ class CreateProfileView extends GetView<CreateProfileController> {
                       ),
                     )
                         : Text(
-                      isEdit ? 'সংরক্ষণ করুন' : 'শুরু করুন',
+                      isEdit ? 'সংরক্ষণ করুন' : 'এগিয়ে যান',
                       style: TextStyle(
                         fontSize: 15.sp,
                         fontWeight: FontWeight.w800,
@@ -283,27 +286,7 @@ class CreateProfileView extends GetView<CreateProfileController> {
         FilteringTextInputFormatter.allow(RegExp(r'[0-9০-৯]')),
       ],
       style: _inputStyle,
-      decoration: _decoration('০১XXXXXXXXX').copyWith(
-        counterText: '',
-        suffixIcon: Padding(
-          padding: EdgeInsets.only(right: 12.w),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: controller.changePhone,
-            child: Center(
-              widthFactor: 1,
-              child: Text(
-                'পরিবর্তন',
-                style: TextStyle(
-                  fontSize: 12.sp,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.primary,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+      decoration: _decoration('০১XXXXXXXXX').copyWith(counterText: ''),
     );
   }
 

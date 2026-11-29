@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hatbodol/Services/ApiService.dart';
 import 'package:hatbodol/Services/StorageService.dart';
+import 'package:hatbodol/Services/phone_api.dart';
 import 'package:hatbodol/core/utils/app_error.dart';
 import 'package:hatbodol/core/utils/bn_number.dart';
 
@@ -12,10 +13,8 @@ import '../widgets/email_verified_dialog.dart';
 class OtpController extends GetxController {
   final _api = Get.find<ApiServices>();
 
-  // ⚠️ নিচের তিনটা endpoint আমার আন্দাজ। তোমার Django urls.py-র সাথে মিলিয়ে নাও।
   static const _signupResendPath = '/auth/resend-otp/';
   static const _forgotResendPath = '/auth/forgot-password/';
-  static const _phoneSendPath = '/phone/send-otp/';
 
   final otpCtrl = TextEditingController();
   final isLoading = false.obs;
@@ -28,9 +27,6 @@ class OtpController extends GetxController {
   late final String flow; // 'signup', 'forgot' বা 'profile'
 
   String get channel => flow == 'profile' ? 'phone' : 'email';
-
-  Map<String, String> get _auth =>
-      {'Authorization': 'Bearer ${StorageService.accessToken}'};
 
   @override
   void onInit() {
@@ -69,7 +65,7 @@ class OtpController extends GetxController {
     isResending.value = true;
     try {
       if (flow == 'profile') {
-        await _api.post(_phoneSendPath, headers: _auth, body: {'phone': phone});
+        await PhoneApi.requestOtp(phone);
       } else if (flow == 'forgot') {
         await _api.post(_forgotResendPath, body: {'email': email});
       } else {
@@ -106,11 +102,7 @@ class OtpController extends GetxController {
         Get.offNamed('/reset-password',
             arguments: {'email': email, 'otp': code});
       } else if (flow == 'profile') {
-        await _api.post(
-          '/phone/verify-otp/',
-          headers: _auth,
-          body: {'phone': phone, 'otp': code},
-        );
+        await PhoneApi.confirm(phone, code);
         Get.back(result: true); // প্রোফাইল তৈরির পেজ বাকি কাজ করবে
       } else {
         final res = await _api.post('/auth/verify-email/',

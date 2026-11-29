@@ -46,9 +46,10 @@ class UserProfile {
 /// সার্ভার থেকে পাওয়া প্রোফাইল ProfileSession এ বসায়,
 /// যাতে ProfileGuard আবার "প্রোফাইল তৈরি করুন" পেজে না পাঠায়
 void syncProfileSession(UserProfile p) {
-  Get.find<ProfileSession>()
-    ..setDraft(name: p.displayName, area: p.area, phone: p.phone, photo: null)
-    ..complete();
+  final session = Get.find<ProfileSession>()
+    ..setDraft(name: p.displayName, area: p.area, phone: p.phone, photo: null);
+  // নম্বর শুধু OTP মিললেই বসে, তাই নম্বর থাকলেই প্রোফাইল সম্পূর্ণ
+  if (p.phone.isNotEmpty) session.complete();
 }
 
 /// ProfileSession নতুন করে বানায় (সাইন-আউট বা অ্যাকাউন্ট মোছার পর পুরনো ডেটা সরাতে)

@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hatbodol/Services/ApiService.dart';
 import 'package:hatbodol/Services/StorageService.dart';
 import 'package:hatbodol/Services/location_session.dart';
+import 'package:hatbodol/Services/phone_api.dart';
 import 'package:hatbodol/core/utils/app_error.dart';
 import 'package:hatbodol/core/utils/app_snackbar.dart';
 import 'package:hatbodol/core/utils/bn_number.dart';
@@ -27,7 +30,7 @@ class CreateProfileController extends GetxController {
   double? _lng;
   bool _areaChanged = false;
   bool _photoRemoved = false;
-  String? _verifiedPhone; // যে নম্বর একবার যাচাই হয়েছে
+  bool _profileReady = false; // প্রোফাইল সার্ভারে তৈরি আছে
 
   bool get hasPhoto => photoPath.value != null || photoUrl.value != null;
 
@@ -86,14 +89,6 @@ class CreateProfileController extends GetxController {
     }
   }
 
-  void changePhone() {
-    phoneFocus.requestFocus();
-    phoneCtrl.selection = TextSelection(
-      baseOffset: 0,
-      extentOffset: phoneCtrl.text.length,
-    );
-  }
-
   Future<void> start() async {
     if (isLoading.value) return;
 
@@ -109,7 +104,7 @@ class CreateProfileController extends GetxController {
       return;
     }
 
-    // ফোন নম্বর শুধু তৈরির সময় লাগে। বাংলাদেশি মোবাইল: ০১ দিয়ে শুরু, মোট ১১ সংখ্যা
+    // তৈরির সময় ফোন নম্বর বাধ্যতামূলক। বাংলাদেশি মোবাইল: ০১ দিয়ে শুরু, ১১ সংখ্যা
     var phone = '';
     if (!isEdit) {
       phone = toEn(phoneCtrl.text.trim());
@@ -122,10 +117,16 @@ class CreateProfileController extends GetxController {
     isLoading.value = true;
     try {
       if (isEdit) {
-        await _update(name, areaText);
+        await _saveChanges(name, areaText);
       } else {
-        await _create(name, areaText, phone);
+        if (!_profileReady) await _createProfile(name, areaText);
+        final ok = await _verifyPhone(phone);
+        if (!ok) {
+          showError('ফোন নম্বর যাচাই ছাড়া প্রোফাইল সম্পূর্ণ হবে না');
+          return;
+        }
       }
+      await _finish();
     } catch (e) {
       if (httpStatusOf(e) == 401) {
         StorageService.clearToken();
@@ -136,7 +137,7 @@ class CreateProfileController extends GetxController {
           e,
           fallback: isEdit
               ? 'প্রোফাইল আপডেট করা যায়নি'
-              : 'প্রোফাইল তৈরি করা যায়নি',
+              : 'প্রোফাইল সম্পূর্ণ করা যায়নি, আবার চেষ্টা করুন',
         ));
       }
     } finally {
@@ -144,61 +145,91 @@ class CreateProfileController extends GetxController {
     }
   }
 
-  Future<void> _create(String name, String areaText, String phone) async {
-    // এই নম্বর আগেই যাচাই হয়ে থাকলে আবার OTP চাইবে না
-    if (_verifiedPhone != phone) {
-      // ১) ফোনে OTP পাঠানো
-      await _api.post(
-        '/phone/send-otp/',
-        headers: _auth,
-        body: {'phone': phone},
-      );
+  // ─── সার্ভারের error থেকে লেখা বের করা ───
 
-      // ২) OTP পেজ খোলে। যাচাই হলে true নিয়ে ফেরে, ব্যাক চাপলে null
-      final verified = await Get.toNamed(
-        '/otp',
-        arguments: {'phone': phone, 'flow': 'profile'},
-      );
-      if (verified != true) return;
-      _verifiedPhone = phone;
+  /// সার্ভারের error বডির সব লেখা একটা String এ (JSON ডিকোড করে)
+  String _serverText(Object e) {
+    try {
+      final body = (e as dynamic).body;
+      if (body is! String) return '';
+      return jsonDecode(body).toString();
+    } catch (_) {
+      return '';
     }
-
-    // ৩) প্রোফাইল তৈরি (নিচের কোড যেমন ছিল তেমনই থাকবে)
-    final res = await _api.postMultipart(
-      '/profile/create/',
-      headers: _auth,
-      fields: {
-        'full_name': name,
-        'area': areaText,
-        'phone': phone,
-        if (_lat != null) 'latitude': '$_lat',
-        if (_lng != null) 'longitude': '$_lng',
-      },
-      fileField: 'image',
-      filePath: photoPath.value,
-    ) as Map<String, dynamic>;
-
-    syncProfileSession(UserProfile.fromJson(res));
-
-    // প্রোফাইল পেজ খোলে, নিচে হোম থাকে
-    Get.offNamedUntil('/profile', (route) => route.settings.name == '/home');
-    showSuccess('প্রোফাইল তৈরি হয়েছে');
   }
 
-  Future<void> _update(String name, String areaText) async {
-    // ১) নাম ও এলাকা
+  /// সার্ভার "প্রোফাইল আগেই তৈরি করা আছে" বললে true
+  bool _alreadyExists(Object e) =>
+      httpStatusOf(e) == 400 && _serverText(e).contains('আগেই');
+
+  // ─── ধাপ ১: প্রোফাইল তৈরি ───
+
+  /// প্রোফাইল তৈরি। আগেই তৈরি থাকলে (যেমন নম্বর যাচাই অসম্পূর্ণ রেখে
+  /// বেরিয়ে গিয়েছিল) নাম ও এলাকা হালনাগাদ করে এগিয়ে যায়
+  Future<void> _createProfile(String name, String areaText) async {
+    try {
+      await _api.postMultipart(
+        '/profile/create/',
+        headers: _auth,
+        fields: {
+          'full_name': name,
+          'area': areaText,
+          if (_lat != null) 'latitude': '$_lat',
+          if (_lng != null) 'longitude': '$_lng',
+        },
+        fileField: 'image',
+        filePath: photoPath.value,
+      );
+      _profileReady = true;
+    } catch (e) {
+      if (!_alreadyExists(e)) rethrow;
+      _profileReady = true;
+      await _saveChanges(name, areaText);
+    }
+  }
+
+  // ─── ধাপ ২ ও ৩: ফোনে OTP পাঠিয়ে যাচাই ───
+
+  /// OTP পাঠিয়ে OTP পেজ খোলে। যাচাই হলে true
+  Future<bool> _verifyPhone(String phone) async {
+    try {
+      await PhoneApi.requestOtp(phone);
+    } catch (e) {
+      final code = httpStatusOf(e);
+      if (code == 429) {
+        // ১ মিনিটের মধ্যে আবার চাওয়া হয়েছে, আগে পাঠানো OTP এখনো চলবে
+      } else if (code == 400 && _serverText(e).contains('বর্তমান নম্বর')) {
+        return true; // এই নম্বর আগেই OTP দিয়ে বসে গেছে
+      } else {
+        rethrow;
+      }
+    }
+
+    final result = await Get.toNamed(
+      '/otp',
+      arguments: {'phone': phone, 'flow': 'profile'},
+    );
+    return result == true;
+  }
+
+  // ─── নাম, এলাকা ও ছবির পরিবর্তন ───
+
+  Future<Map<String, dynamic>> _saveChanges(
+      String name,
+      String areaText,
+      ) async {
+    final sendLocation = _areaChanged || !isEdit;
     var res = await _api.patch(
       '/profile/me/',
       headers: _auth,
       body: {
         'full_name': name,
         'area': areaText,
-        if (_areaChanged && _lat != null) 'latitude': _lat,
-        if (_areaChanged && _lng != null) 'longitude': _lng,
+        if (sendLocation && _lat != null) 'latitude': _lat,
+        if (sendLocation && _lng != null) 'longitude': _lng,
       },
     ) as Map<String, dynamic>;
 
-    // ২) ছবি: নতুন বাছাই হলে আপলোড, মুছে ফেললে ডিলিট
     if (photoPath.value != null) {
       res = await _api.postMultipart(
         '/profile/me/photo/',
@@ -210,11 +241,26 @@ class CreateProfileController extends GetxController {
       res = await _api.delete('/profile/me/photo/', headers: _auth)
       as Map<String, dynamic>;
     }
+    return res;
+  }
 
+  // ─── শেষ ধাপ ───
+
+  /// সার্ভার থেকে সর্বশেষ প্রোফাইল এনে সেশনে বসায়, তারপর পেজ বদলায়
+  Future<void> _finish() async {
+    final res = await _api.get('/profile/me/', headers: _auth)
+    as Map<String, dynamic>;
     final p = UserProfile.fromJson(res);
     syncProfileSession(p);
-    Get.back(result: p);
-    showSuccess('প্রোফাইল আপডেট হয়েছে');
+
+    if (isEdit) {
+      Get.back(result: p);
+      showSuccess('প্রোফাইল আপডেট হয়েছে');
+    } else {
+      // প্রোফাইল পেজ খোলে, নিচে হোম থাকে
+      Get.offNamedUntil('/profile', (route) => route.settings.name == '/home');
+      showSuccess('প্রোফাইল তৈরি হয়েছে');
+    }
   }
 
   @override

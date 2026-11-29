@@ -21,12 +21,13 @@ class LocationSession {
     required double latitude,
     required double longitude,
   }) async {
-    areaId.value = id;
-    areaName.value = name;
     await _box.write('area_id', id);
     await _box.write('area_name', name);
     await _box.write('area_lat', latitude);
     await _box.write('area_lng', longitude);
+    // শেষে Rx বদলাই, যাতে যারা শুনছে তারা পুরো তথ্য পায়
+    areaName.value = name;
+    areaId.value = id;
   }
 
   static Future<void> clear() async {
