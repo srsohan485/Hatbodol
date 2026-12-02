@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hatbodol/Services/ApiService.dart';
@@ -61,6 +63,8 @@ class ProfileController extends GetxController {
   final savedPosts = <ProductModel>[].obs;
   final savedLoading = false.obs;
   final savedError = ''.obs;
+  final unreadChats = 0.obs;
+  Timer? _unreadTimer;
   Map<String, String> get _auth =>
       {'Authorization': 'Bearer ${StorageService.accessToken}'};
 
@@ -69,6 +73,11 @@ class ProfileController extends GetxController {
     super.onInit();
     fetchProfile();
     fetchMyPosts();
+    fetchUnread();
+    _unreadTimer = Timer.periodic(
+      const Duration(seconds: 15),
+          (_) => fetchUnread(),
+    );
   }
 
   // ─── প্রোফাইল ───
@@ -356,4 +365,29 @@ class ProfileController extends GetxController {
       busyId.value = null;
     }
   }
+  // ─── চ্যাটের অপঠিত সংখ্যা ───
+  /// নীরবে আনে, ব্যর্থ হলে কিছু দেখায় না (আগের সংখ্যাই থাকে)
+  Future<void> fetchUnread() async {
+    try {
+      final res = await _api.get('/chat/unread-count/', headers: _auth);
+      if (res is Map) {
+        unreadChats.value = (res['unread'] as num?)?.toInt() ?? 0;
+      }
+    } catch (e) {
+      if (httpStatusOf(e) == 401) _sessionExpired();
+    }
+  }
+
+  /// চ্যাটের তালিকা খোলে। ফিরে এলে সংখ্যা নতুন করে আনে
+  Future<void> openChats() async {
+    await Get.toNamed('/chat-list');
+    if (!isClosed) fetchUnread();
+  }
+
+  @override
+  void onClose() {
+    _unreadTimer?.cancel();
+    super.onClose();
+  }
+
 }

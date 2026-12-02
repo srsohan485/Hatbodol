@@ -6,6 +6,8 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/bn_number.dart';
 import '../../../core/widgets/app_bottom_nav.dart';
 import '../controllers/chat_list_controller.dart';
+import '../models/chat_models.dart';
+import '../widgets/chat_avatar.dart';
 
 class ChatListView extends GetView<ChatListController> {
   const ChatListView({super.key});
@@ -37,10 +39,37 @@ class ChatListView extends GetView<ChatListController> {
             SizedBox(height: 12.h),
             Expanded(
               child: Obx(() {
-                final tab = controller.tabIndex.value;
-                final all = controller.chats.toList();
-                final items = controller.filter(all, tab);
+                final items = controller.chats.toList();
 
+                if (controller.isLoading.value && items.isEmpty) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (controller.errorMessage.value.isNotEmpty &&
+                    items.isEmpty) {
+                  return Center(
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 24.w),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            controller.errorMessage.value,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13.sp,
+                              color: AppColors.textGrey,
+                            ),
+                          ),
+                          SizedBox(height: 12.h),
+                          ElevatedButton(
+                            onPressed: controller.fetch,
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
                 if (items.isEmpty) {
                   return Center(
                     child: Text(
@@ -52,11 +81,18 @@ class ChatListView extends GetView<ChatListController> {
                     ),
                   );
                 }
-                return ListView.separated(
-                  padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
-                  itemCount: items.length,
-                  separatorBuilder: (_, __) => SizedBox(height: 10.h),
-                  itemBuilder: (_, i) => _ChatTile(chat: items[i]),
+                return RefreshIndicator(
+                  onRefresh: controller.fetch,
+                  child: ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: EdgeInsets.fromLTRB(16.w, 0, 16.w, 16.h),
+                    itemCount: items.length,
+                    separatorBuilder: (_, __) => SizedBox(height: 10.h),
+                    itemBuilder: (_, i) => _ChatTile(
+                      chat: items[i],
+                      onTap: () => controller.open(items[i]),
+                    ),
+                  ),
                 );
               }),
             ),
@@ -111,7 +147,7 @@ class _Tabs extends GetView<ChatListController> {
                         fontSize: 13.sp,
                         fontWeight: FontWeight.w700,
                         color:
-                            current == i ? Colors.white : AppColors.textDark,
+                        current == i ? Colors.white : AppColors.textDark,
                       ),
                     ),
                   ),
@@ -125,15 +161,44 @@ class _Tabs extends GetView<ChatListController> {
 }
 
 class _ChatTile extends StatelessWidget {
-  final ChatPreview chat;
-  const _ChatTile({required this.chat});
+  final Conversation chat;
+  final VoidCallback onTap;
+  const _ChatTile({required this.chat, required this.onTap});
+
+  String get _preview {
+    final m = chat.lastMessage;
+    if (m == null) return 'এখনো কোনো মেসেজ নেই';
+    final t = m.text.isEmpty ? 'ছবি পাঠানো হয়েছে' : m.text;
+    return m.isMine ? 'আপনি: $t' : t;
+  }
+
+  Widget _thumb() {
+    final img = chat.product.thumbnail;
+    Widget box(IconData icon) => Container(
+      width: 22.w,
+      height: 22.w,
+      color: Colors.grey.shade200,
+      child: Icon(icon, size: 12.sp),
+    );
+    if (img.isEmpty) return box(Icons.image_outlined);
+    return Image.network(
+      img,
+      width: 22.w,
+      height: 22.w,
+      fit: BoxFit.cover,
+      cacheWidth: 100,
+      errorBuilder: (_, __, ___) => box(Icons.image_not_supported_outlined),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final hasUnread = chat.unread > 0;
+    final hasUnread = chat.unreadCount > 0;
+    final when = chat.lastMessage?.createdAt ?? chat.updatedAt;
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTap: () => Get.toNamed('/chat'), // TODO: arguments দিয়ে চ্যাটের আইডি পাঠাবে
+      onTap: onTap,
       child: Container(
         padding: EdgeInsets.all(12.w),
         decoration: BoxDecoration(
@@ -143,7 +208,7 @@ class _ChatTile extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _avatar(),
+            ChatAvatar(user: chat.otherUser, radius: 22.r),
             SizedBox(width: 10.w),
             Expanded(
               child: Column(
@@ -153,7 +218,7 @@ class _ChatTile extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          chat.name,
+                          chat.otherUser.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -163,17 +228,18 @@ class _ChatTile extends StatelessWidget {
                           ),
                         ),
                       ),
-                      Text(
-                        chat.time,
-                        style: TextStyle(
-                          fontSize: 11.sp,
-                          fontWeight:
-                              hasUnread ? FontWeight.w700 : FontWeight.w500,
-                          color: hasUnread
-                              ? AppColors.primary
-                              : AppColors.textGrey,
+                      if (when != null)
+                        Text(
+                          chatListTime(when),
+                          style: TextStyle(
+                            fontSize: 11.sp,
+                            fontWeight:
+                            hasUnread ? FontWeight.w700 : FontWeight.w500,
+                            color: hasUnread
+                                ? AppColors.primary
+                                : AppColors.textGrey,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                   SizedBox(height: 4.h),
@@ -181,18 +247,12 @@ class _ChatTile extends StatelessWidget {
                     children: [
                       ClipRRect(
                         borderRadius: BorderRadius.circular(4.r),
-                        child: Image.asset(
-                          chat.productImage,
-                          width: 22.w,
-                          height: 22.w,
-                          fit: BoxFit.cover,
-                          cacheWidth: 100,
-                        ),
+                        child: _thumb(),
                       ),
                       SizedBox(width: 6.w),
                       Expanded(
                         child: Text(
-                          chat.productTitle,
+                          chat.product.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -208,13 +268,13 @@ class _ChatTile extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          chat.lastMessage,
+                          _preview,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 12.sp,
                             fontWeight:
-                                hasUnread ? FontWeight.w700 : FontWeight.w500,
+                            hasUnread ? FontWeight.w700 : FontWeight.w500,
                             color: AppColors.textDark,
                           ),
                         ),
@@ -222,15 +282,16 @@ class _ChatTile extends StatelessWidget {
                       if (hasUnread) ...[
                         SizedBox(width: 8.w),
                         Container(
-                          width: 20.w,
+                          constraints: BoxConstraints(minWidth: 20.w),
                           height: 20.w,
+                          padding: EdgeInsets.symmetric(horizontal: 5.w),
                           alignment: Alignment.center,
-                          decoration: const BoxDecoration(
+                          decoration: BoxDecoration(
                             color: AppColors.primary,
-                            shape: BoxShape.circle,
+                            borderRadius: BorderRadius.circular(10.r),
                           ),
                           child: Text(
-                            toBn(chat.unread),
+                            toBn(chat.unreadCount),
                             style: TextStyle(
                               fontSize: 10.sp,
                               fontWeight: FontWeight.w700,
@@ -245,27 +306,6 @@ class _ChatTile extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _avatar() {
-    if (chat.avatar != null) {
-      return CircleAvatar(
-        radius: 22.r,
-        backgroundImage: AssetImage(chat.avatar!),
-      );
-    }
-    return CircleAvatar(
-      radius: 22.r,
-      backgroundColor: AppColors.primaryLight,
-      child: Text(
-        chat.initial,
-        style: TextStyle(
-          fontSize: 14.sp,
-          fontWeight: FontWeight.w700,
-          color: AppColors.primary,
         ),
       ),
     );

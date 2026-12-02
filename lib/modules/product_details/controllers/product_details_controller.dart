@@ -40,6 +40,7 @@ class ProductDetailsController extends GetxController {
   final isReporting = false.obs;
   final isBlocking = false.obs;
   final isCalling = false.obs;
+  final isStartingChat = false.obs;
 
   int? _id;
 
@@ -178,6 +179,34 @@ class ProductDetailsController extends GetxController {
     }
   }
 
+
+  // ─── চ্যাট ───
+  /// চ্যাট শুরু করে (আগে থাকলে সেটাই ফেরত আসে) তারপর চ্যাট পেজে যায়
+  Future<void> startChat() async {
+    final id = _id;
+    if (id == null || id == 0 || isStartingChat.value) return;
+
+    isStartingChat.value = true;
+    try {
+      final res = await _api.post(
+        '/chat/start/',
+        headers: _authHeader,
+        body: {'product_id': id},
+      ) as Map<String, dynamic>;
+      final convId = (res['id'] as num?)?.toInt();
+      if (convId == null || convId == 0) {
+        showError('চ্যাট শুরু করা যায়নি');
+        return;
+      }
+      Get.toNamed('/chat', arguments: {'conversation_id': convId});
+    } catch (e) {
+      _showApiError(e, 'চ্যাট শুরু করা যায়নি, আবার চেষ্টা করুন');
+    } finally {
+      isStartingChat.value = false;
+    }
+  }
+
+
   // ─── কল ───
   /// "বুঝেছি, এগিয়ে যান" চাপার পর: সার্ভার থেকে বিক্রেতার নম্বর এনে ডায়ালার খোলে
   Future<void> callSeller() async {
@@ -259,7 +288,7 @@ class ProductDetailsController extends GetxController {
           TextButton(
             onPressed: () {
               Get.back();
-              Get.toNamed('/chat');
+              startChat();
             },
             child: const Text('মেসেজ করুন'),
           ),

@@ -277,9 +277,7 @@ class ProductDetailsView extends GetView<ProductDetailsController> {
                       // এসএমএস বাটন
                       onPressed: () => Get.dialog(
                         SafetyTipDialog(
-                          onConfirm: () {
-                            Get.toNamed('/chat');
-                          },
+                          onConfirm: controller.startChat,
                         ),
                       ),
                       icon: Icon(Icons.chat_bubble_outline, size: 18.sp),

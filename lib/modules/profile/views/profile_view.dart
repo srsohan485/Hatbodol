@@ -38,8 +38,43 @@ class ProfileView extends GetView<ProfileController> {
                       Row(
                         children: [
                           GestureDetector(
-                            onTap: () => Get.toNamed('/chat-list'),
-                            child: Icon(Icons.chat_bubble_outline, size: 24.sp),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: controller.openChats,
+                            child: Obx(() {
+                              final n = controller.unreadChats.value;
+                              return Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  Icon(Icons.chat_bubble_outline, size: 24.sp),
+                                  if (n > 0)
+                                    Positioned(
+                                      right: -8.w,
+                                      top: -6.h,
+                                      child: Container(
+                                        constraints:
+                                        BoxConstraints(minWidth: 16.w),
+                                        height: 16.w,
+                                        padding: EdgeInsets.symmetric(
+                                            horizontal: 4.w),
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: AppColors.danger,
+                                          borderRadius:
+                                          BorderRadius.circular(8.r),
+                                        ),
+                                        child: Text(
+                                          n > 99 ? '৯৯+' : toBn(n),
+                                          style: TextStyle(
+                                            fontSize: 9.sp,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              );
+                            }),
                           ),
                           SizedBox(width: 16.w),
                           GestureDetector(
