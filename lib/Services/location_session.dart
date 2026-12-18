@@ -15,16 +15,23 @@ class LocationSession {
 
   static bool get hasArea => areaId.value != 0;
 
+  /// id এখন কোনো সার্ভার আইডি নয়। এটা জেলা, উপজেলা ও ইউনিয়ন মিলিয়ে একটা মিশ্র সংখ্যা,
+  /// শুধু "এলাকা বদলেছে কিনা" ধরার জন্য (হোম ফিড এটা দেখে নতুন করে লোড হয়)
   static Future<void> save({
     required int id,
     required String name,
-    required double latitude,
-    required double longitude,
+    double? latitude,
+    double? longitude,
   }) async {
     await _box.write('area_id', id);
     await _box.write('area_name', name);
-    await _box.write('area_lat', latitude);
-    await _box.write('area_lng', longitude);
+    if (latitude != null && longitude != null) {
+      await _box.write('area_lat', latitude);
+      await _box.write('area_lng', longitude);
+    } else {
+      await _box.remove('area_lat');
+      await _box.remove('area_lng');
+    }
     // শেষে Rx বদলাই, যাতে যারা শুনছে তারা পুরো তথ্য পায়
     areaName.value = name;
     areaId.value = id;

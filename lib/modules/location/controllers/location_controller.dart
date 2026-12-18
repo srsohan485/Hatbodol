@@ -1,161 +1,265 @@
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:get/get.dart';
-import 'package:hatbodol/Services/ApiService.dart';
 import 'package:hatbodol/Services/StorageService.dart';
+import 'package:hatbodol/Services/location_api.dart';
 import 'package:hatbodol/Services/location_session.dart';
-import '../../../core/theme/app_colors.dart';
-import '../../../core/utils/app_error.dart';
-import '../../../core/utils/app_snackbar.dart';
-import '../models/area_model.dart';
+import 'package:hatbodol/core/utils/app_error.dart';
+import 'package:hatbodol/core/utils/app_snackbar.dart';
+import 'package:hatbodol/modules/location/location_picker_sheet.dart';
+
+
+import '../models/geo_models.dart';
+
+
+class _Near {
+  final GeoItem division;
+  final GeoItem district;
+  const _Near(this.division, this.district);
+}
 
 class LocationController extends GetxController {
-  final _api = Get.find<ApiServices>();
+  static const stepTitles = [
+    'বিভাগ বাছুন',
+    'জেলা বাছুন',
+    'উপজেলা বাছুন',
+    'ইউনিয়ন বাছুন',
+  ];
 
-  final areas = <AreaModel>[].obs;
-  final isLoading = false.obs;
+  /// GPS দিয়ে জেলা ধরতে এই দূরত্বের (কিমি) মধ্যে কোনো জেলা না পেলে "বাংলাদেশের বাইরে" ধরা হবে
+  static const _maxKm = 80.0;
 
-  bool _busy = false;
+  // ধাপ: 0 বিভাগ, 1 জেলা, 2 উপজেলা, 3 ইউনিয়ন
+  final step = 0.obs;
+  final chosen = List<GeoItem?>.filled(4, null).obs;
+  final items = <GeoItem>[].obs;
+  final query = ''.obs;
+  final listLoading = false.obs;
+  final listError = ''.obs;
+  final saving = false.obs;
 
-  /// এই দূরত্বের (কিমি) মধ্যে কোনো এলাকা না পেলে "তালিকায় নেই" ধরা হবে
-  static const _maxKm = 30.0;
+  bool _gpsBusy = false;
+  bool _pickerOpen = false;
+  int _loadToken = 0;
 
-  @override
-  void onInit() {
-    super.onInit();
-    fetchAreas();
+  /// খোঁজার লেখা মিলিয়ে ছাঁটা তালিকা (Obx এর ভেতর থেকে ডাকতে হবে)
+  List<GeoItem> get visibleItems {
+    final q = query.value.trim().toLowerCase();
+    final all = items.toList();
+    if (q.isEmpty) return all;
+    return all
+        .where((e) =>
+    e.bnName.toLowerCase().contains(q) ||
+        e.name.toLowerCase().contains(q))
+        .toList();
   }
 
-  Map<String, String> get _authHeader =>
-      {'Authorization': 'Bearer ${StorageService.accessToken}'};
+  // ─── হাতে বাছাই ───
+  void chooseManually() => openPicker();
 
-  /// এলাকার তালিকা লোড। সফল হলে true
-  Future<bool> fetchAreas() async {
-    if (areas.isNotEmpty) return true;
-    isLoading.value = true;
+  /// division ও district দিলে সরাসরি উপজেলার ধাপ থেকে শুরু হয় (GPS এর পর)
+  void openPicker({GeoItem? division, GeoItem? district}) {
+    for (var i = 0; i < 4; i++) {
+      chosen[i] = null;
+    }
+    saving.value = false;
+    _pickerOpen = true;
+
+    if (division != null && district != null) {
+      chosen[0] = division;
+      chosen[1] = district;
+      loadStep(2);
+    } else {
+      loadStep(0);
+    }
+
+    Get.bottomSheet(
+      const LocationPickerSheet(),
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+    ).whenComplete(() {
+      _pickerOpen = false;
+      _loadToken++; // বাকি থাকা লোড আর কিছু করবে না
+    });
+  }
+
+  /// একটি ধাপের তালিকা সার্ভার থেকে আনে
+  Future<void> loadStep(int s) async {
+    step.value = s;
+    query.value = '';
+    items.clear();
+    listError.value = '';
+    listLoading.value = true;
+    final token = ++_loadToken;
+
     try {
-      final res = await _api.get('/products/areas/', headers: _authHeader);
-      final list = (res as List?) ?? [];
-      areas.assignAll(
-        list.map((e) => AreaModel.fromJson(e as Map<String, dynamic>)),
-      );
-      return areas.isNotEmpty;
+      List<GeoItem> list;
+      if (s == 0) {
+        list = await LocationApi.divisions();
+      } else if (s == 1) {
+        list = await LocationApi.districts(chosen[0]!.id);
+      } else if (s == 2) {
+        list = await LocationApi.upazilas(chosen[1]!.id);
+      } else {
+        list = await LocationApi.unions(chosen[2]!.id);
+      }
+      if (token != _loadToken) return; // এর মধ্যে অন্য ধাপে চলে গেছে বা শিট বন্ধ
+
+      items.assignAll(list);
+
+      // নিচে আর কিছু নেই (যেমন শহরের উপজেলায় ইউনিয়ন নেই), যা বাছা হয়েছে তাই সেভ
+      if (list.isEmpty && s >= 2 && _pickerOpen) {
+        await _save();
+      }
     } catch (e) {
-      showError(apiErrorMessage(e, fallback: 'Could not load areas.'));
-      return false;
+      if (token != _loadToken) return;
+      if (_status(e) == 401) {
+        _sessionExpired();
+      } else {
+        listError.value =
+            apiErrorMessage(e, fallback: 'তালিকা আনা যায়নি, আবার চেষ্টা করুন');
+      }
     } finally {
-      isLoading.value = false;
+      if (token == _loadToken) listLoading.value = false;
     }
   }
 
-  /// এলাকা ঠিক হয়ে গেলে: সেভ করে, তারপর আগের পেজে ফেরে বা হোমে যায়
-  Future<void> _finish(AreaModel area) async {
-    await LocationSession.save(
-      id: area.id,
-      name: area.name,
-      latitude: area.latitude,
-      longitude: area.longitude,
-    );
+  /// তালিকার একটি সারিতে চাপলে
+  void pick(GeoItem item) {
+    if (saving.value) return;
+    final s = step.value;
+    chosen[s] = item;
+    for (var i = s + 1; i < 4; i++) {
+      chosen[i] = null;
+    }
+    if (s < 3) {
+      loadStep(s + 1);
+    } else {
+      _save(); // ইউনিয়ন বাছা হলেই শেষ
+    }
+  }
 
+  /// ওপরের চিপে চাপলে ওই ধাপে ফিরে আবার বাছাই
+  void goTo(int s) {
+    if (saving.value) return;
+    for (var i = s; i < 4; i++) {
+      chosen[i] = null;
+    }
+    loadStep(s);
+  }
+
+  Future<void> _save() async {
+    if (saving.value) return;
+    final division = chosen[0];
+    final district = chosen[1];
+    if (division == null || district == null) return;
+    final upazila = chosen[2];
+    final union = chosen[3];
+
+    saving.value = true;
+    try {
+      final me = await LocationApi.saveMine(
+        division: division.id,
+        district: district.id,
+        upazila: upazila?.id,
+        union: union?.id,
+      );
+
+      // স্থানাঙ্ক: সবচেয়ে নিচের যে স্তরের আছে সেটা (এখন শুধু জেলার আছে)
+      GeoPoint? point;
+      for (var i = 3; i >= 0; i--) {
+        final it = chosen[i];
+        if (it != null && it.lat != null && it.lng != null) {
+          point = GeoPoint(it.lat!, it.lng!);
+          break;
+        }
+      }
+
+      final label = me.displayLabel.isNotEmpty
+          ? me.displayLabel
+          : [union, upazila, district]
+          .whereType<GeoItem>()
+          .map((e) => e.bnName)
+          .join(', ');
+
+      await LocationSession.save(
+        id: locationSessionId(
+          district: district.id,
+          upazila: upazila?.id,
+          union: union?.id,
+        ),
+        name: label,
+        latitude: point?.lat,
+        longitude: point?.lng,
+      );
+
+      if (Get.isBottomSheetOpen == true) Get.back(); // শিট বন্ধ
+      _finish(label);
+    } catch (e) {
+      if (_status(e) == 401) {
+        _sessionExpired();
+      } else {
+        showError(apiErrorMessage(
+          e,
+          fallback: 'এলাকা সংরক্ষণ করা যায়নি, আবার চেষ্টা করুন',
+        ));
+      }
+    } finally {
+      saving.value = false;
+    }
+  }
+
+  /// আগের পেজে নাম ফেরত দেয়, নইলে হোমে যায়
+  void _finish(String label) {
     if (Get.key.currentState?.canPop() == true) {
-      Get.back(result: area.name);
+      Get.back(result: label);
     } else {
       Get.offAllNamed('/home');
     }
-    showSuccess('এলাকা: ${area.name}');
+    showSuccess('এলাকা: $label');
   }
 
-  // ─── হাতে এলাকা বাছাই ───
-  Future<void> chooseManually() async {
-    if (!await fetchAreas()) return;
-
-    Get.bottomSheet(
-      Container(
-        constraints: BoxConstraints(maxHeight: Get.height * 0.6),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text(
-                'এলাকা বেছে নিন',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textDark,
-                ),
-              ),
-            ),
-            Flexible(
-              child: ListView.separated(
-                shrinkWrap: true,
-                itemCount: areas.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
-                itemBuilder: (_, i) {
-                  final a = areas[i];
-                  return ListTile(
-                    leading: const Icon(Icons.location_on_outlined),
-                    title: Text(a.name),
-                    onTap: () {
-                      Get.back(); // বটম শিট বন্ধ
-                      _finish(a);
-                    },
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-      isScrollControlled: true,
-    );
-  }
-
-  // ─── GPS দিয়ে ───
+  // ─── GPS ───
+  /// ফোনের অবস্থান থেকে সবচেয়ে কাছের জেলা ধরে, তারপর উপজেলা থেকে বাছাই চলে
   Future<void> enableLocation() async {
-    if (_busy) return;
-    _busy = true;
+    if (_gpsBusy) return;
+    _gpsBusy = true;
     Get.dialog(
       const Center(child: CircularProgressIndicator()),
       barrierDismissible: false,
     );
 
     String? problem;
-    AreaModel? nearest;
+    _Near? near;
     try {
       problem = await _ensurePermission();
       if (problem == null) {
-        if (!await fetchAreas()) return; // error আগেই দেখানো হয়েছে
         final pos = await Geolocator.getCurrentPosition(
           locationSettings: const LocationSettings(
             accuracy: LocationAccuracy.medium,
             timeLimit: Duration(seconds: 15),
           ),
         );
-        nearest = _nearest(pos);
-        if (nearest == null) {
-          problem = 'আপনি তালিকার এলাকাগুলোর কাছে নেই। হাতে এলাকা বেছে নিন';
+        near = await _nearestDistrict(pos);
+        if (near == null) {
+          problem = 'আপনি কোনো জেলার কাছে নেই। হাতে এলাকা বেছে নিন';
         }
       }
     } catch (_) {
       problem = 'লোকেশন পাওয়া যায়নি, আবার চেষ্টা করুন';
     } finally {
       if (Get.isDialogOpen == true) Get.back(); // লোডিং বন্ধ
-      _busy = false;
+      _gpsBusy = false;
     }
 
-    if (nearest != null) {
-      await _finish(nearest);
+    if (near != null) {
+      showSuccess('আপনার কাছের জেলা: ${near.district.bnName}। এবার উপজেলা বাছুন');
+      openPicker(division: near.division, district: near.district);
     } else if (problem != null) {
       showError(problem);
     }
   }
 
-  /// ফোনের GPS চালু আছে কিনা আর অনুমতি আছে কিনা দেখে। সমস্যা হলে মেসেজ ফেরত দেয়
   Future<String?> _ensurePermission() async {
     if (!await Geolocator.isLocationServiceEnabled()) {
       return 'ফোনের লোকেশন (GPS) বন্ধ আছে, চালু করুন';
@@ -173,22 +277,44 @@ class LocationController extends GetxController {
     return null;
   }
 
-  /// সবচেয়ে কাছের এলাকা। ৩০ কিমির মধ্যে না থাকলে null
-  AreaModel? _nearest(Position p) {
-    AreaModel? best;
+  /// সব বিভাগের জেলা এনে সবচেয়ে কাছেরটা খোঁজে
+  Future<_Near?> _nearestDistrict(Position p) async {
+    final divisions = await LocationApi.divisions();
+    final lists = await Future.wait(
+      divisions.map((d) => LocationApi.districts(d.id)),
+    );
+
+    _Near? best;
     var bestMeters = double.infinity;
-    for (final a in areas) {
-      final m = Geolocator.distanceBetween(
-        p.latitude,
-        p.longitude,
-        a.latitude,
-        a.longitude,
-      );
-      if (m < bestMeters) {
-        bestMeters = m;
-        best = a;
+    for (var i = 0; i < divisions.length; i++) {
+      for (final dist in lists[i]) {
+        if (dist.lat == null || dist.lng == null) continue;
+        final m = Geolocator.distanceBetween(
+          p.latitude,
+          p.longitude,
+          dist.lat!,
+          dist.lng!,
+        );
+        if (m < bestMeters) {
+          bestMeters = m;
+          best = _Near(divisions[i], dist);
+        }
       }
     }
     return bestMeters <= _maxKm * 1000 ? best : null;
+  }
+
+  int? _status(Object e) {
+    try {
+      return (e as dynamic).statusCode as int?;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _sessionExpired() {
+    StorageService.clearToken();
+    Get.offAllNamed('/sign-in');
+    showError('Session expired. Please sign in again.');
   }
 }

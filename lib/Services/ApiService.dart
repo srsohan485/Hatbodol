@@ -55,6 +55,25 @@ class ApiServices {
     return _handleResponse(response, url, endpoints);
   }
 
+  Future<dynamic> put(String endpoints,
+      {Map<String, String>? headers, dynamic body}) async {
+    final url = Uri.parse('$baseUrl$endpoints');
+    AppLog.request(endpoints, method: 'PUT', body: body);
+    final encodedBody = body != null ? jsonEncode(body) : null;
+
+    late final http.Response response;
+    try {
+      response = await _httpClient
+          .put(url,
+          headers: {..._defaultHeader, ...?headers}, body: encodedBody)
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      AppLog.error(endpoints, e.toString());
+      rethrow;
+    }
+    return _handleResponse(response, url, endpoints);
+  }
+
   Future<dynamic> postFormData(String endpoints, {Map<String, String>? headers, required Map<String, String> fields}) async {
     final url = Uri.parse('$baseUrl$endpoints');
     AppLog.request(endpoints, method: 'POST [form-data]', body: fields);

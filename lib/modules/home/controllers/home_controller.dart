@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:hatbodol/Services/ApiService.dart';
 import 'package:hatbodol/Services/StorageService.dart';
+import 'package:hatbodol/Services/location_api.dart';
 import 'package:hatbodol/Services/location_session.dart';
 import 'package:hatbodol/modules/profile/views/saved_products.dart';
 import '../../../core/utils/app_error.dart';
@@ -44,6 +45,7 @@ class HomeController extends GetxController {
   final scrollCtrl = ScrollController();
   int _page = 1;
   bool _hasNext = false;
+  bool _refetch = false;
 
   Map<String, String> get _authHeader =>
       {'Authorization': 'Bearer ${StorageService.accessToken}'};
@@ -104,7 +106,10 @@ class HomeController extends GetxController {
 
   /// প্রথম পেজ থেকে নতুন করে লোড (রিফ্রেশেও এটাই চলবে)
   Future<void> fetchProducts() async {
-    if (isLoading.value) return;
+    if (isLoading.value) {
+      _refetch = true; // চলমান লোড শেষ হলে আবার আনব
+      return;
+    }
     isLoading.value = true;
     errorMessage.value = '';
     try {
@@ -121,6 +126,9 @@ class HomeController extends GetxController {
       _handleError(e, 'Could not load products.');
     } finally {
       isLoading.value = false;
+    } if (_refetch) {
+      _refetch = false;
+      fetchProducts();
     }
   }
 
@@ -180,6 +188,7 @@ class HomeController extends GetxController {
       return;
     }
     fetchProducts();
+    LocationApi.syncSession(); // সার্ভারে সেভ করা এলাকা ফোনে মেলায়
   }
 
   void changeTab(int i) {
